@@ -37,10 +37,13 @@ const CAR_PHYSICS = {
 };
 const VALID_CAR_IDS = new Set(Object.keys(CAR_PHYSICS).map(Number));
 
+// Oyuncunun cihaz saati ile sunucu saati arasında izin verilen fark (iki yönde)
+const MAX_CLOCK_SKEW_SECS = 10 * 60;
+
 // ---- IN-MEMORY STATE ----
 
 const activeAdTokens = new Map();
-const seenSignatures = new Set();
+const seenSignatures = new Map(); // imza -> isteğin zaman penceresinden çıktığı an (ms)
 
 // Süresi dolmuş ad tokenlarını 10 dakikada bir temizle
 setInterval(() => {
@@ -50,8 +53,13 @@ setInterval(() => {
   }
 }, 10 * 60_000);
 
-// Replay saldırılarına karşı imza setini dakikada bir sıfırla
-setInterval(() => seenSignatures.clear(), 60_000);
+// Replay saldırılarına karşı: imza, zaman penceresi kapanana kadar hatırlanır
+setInterval(() => {
+  const now = Date.now();
+  for (const [sig, expiresAt] of seenSignatures) {
+    if (now > expiresAt) seenSignatures.delete(sig);
+  }
+}, 60_000);
 
 // ---- LEADERBOARD CACHE ----
 
@@ -207,6 +215,7 @@ function logRequest(req, res, next) {
         userAgent:  req.headers["user-agent"] || null,
         origin:     req.headers["origin"]     || null,
         referer:    req.headers["referer"]    || null,
+        ...(res.locals.rejectReason && { rejectReason: res.locals.rejectReason }),
         createdAt:  new Date(),
       })
       .catch(() => {});
@@ -231,19 +240,33 @@ app.use(logRequest);
 
 // ---- SIGNATURE MIDDLEWARE ----
 
+// Unity istemcisindeki Mathf.RoundToInt(value * 10000f) ile birebir aynı sonucu verir:
+// çarpım float32 ile yapılır, tam .5 değerleri çift sayıya yuvarlanır.
+function toClientInt(value) {
+  const scaled  = Math.fround(Math.fround(value) * 10000);
+  const floor   = Math.floor(scaled);
+  const isHalf  = scaled - floor === 0.5;
+  return isHalf ? (floor % 2 === 0 ? floor : floor + 1) : Math.round(scaled);
+}
+
+function rejectUnauthorized(res, reason) {
+  res.locals.rejectReason = reason;
+  return res.status(401).json({ error: "Unauthorized" });
+}
+
 function verifySignature(req, res, next) {
   const ts  = parseInt(req.headers["x-timestamp"] || "0", 10);
   const sig = (req.headers["x-signature"] || "").toLowerCase().trim();
 
-  if (!ts || !sig) return res.status(401).json({ error: "Unauthorized" });
+  if (!ts || !sig) return rejectUnauthorized(res, "missing_headers");
 
   const nowSeconds = Date.now() / 1000;
-  if (nowSeconds - ts > 60 || ts - nowSeconds > 5) {
-    return res.status(401).json({ error: "Unauthorized" });
+  if (Math.abs(nowSeconds - ts) > MAX_CLOCK_SKEW_SECS) {
+    return rejectUnauthorized(res, "clock_skew");
   }
 
   if (seenSignatures.has(sig)) {
-    return res.status(401).json({ error: "Unauthorized" });
+    return rejectUnauthorized(res, "replay");
   }
 
   const { playerID, carID, levelID, distance, topSpeed, avgSpeed } = req.body;
@@ -257,8 +280,8 @@ function verifySignature(req, res, next) {
   const numAvgSpeed = Number(avgSpeed || 0);
   const cleanSecret = String(API_SECRET).trim();
 
-  // 1. Yeni Yöntem (Integer/Mikro Yöntemi)
-  const messageNew = `${playerID}-${carID}-${numLevelID}-${Math.round(numDistance * 10000)}-${Math.round(numTopSpeed * 10000)}-${Math.round(numAvgSpeed * 10000)}-${ts}`;
+  // 1. Yeni Yöntem (Integer/Mikro Yöntemi, istemciyle aynı float32 yuvarlaması)
+  const messageNew = `${playerID}-${carID}-${numLevelID}-${toClientInt(numDistance)}-${toClientInt(numTopSpeed)}-${toClientInt(numAvgSpeed)}-${ts}`;
   const expectedNew = crypto.createHmac("sha256", cleanSecret).update(messageNew).digest("hex");
 
   // 2. Eski Yöntem (Float/toFixed(4) Yöntemi)
@@ -271,13 +294,13 @@ function verifySignature(req, res, next) {
 
   if (!isNewValid && !isOldValid) {
     console.log("[signature] mismatch:", { messageNew, messageOld, received: sig });
-    return res.status(401).json({ error: "Unauthorized" });
+    return rejectUnauthorized(res, "signature_mismatch");
   }
 
   // Başarılı logu (Hangi yöntemin çalıştığını görmek için)
   console.log(`[signature] verified with ${isNewValid ? "NEW (INT)" : "OLD (FLOAT)"} method for player: ${playerID}`);
 
-  seenSignatures.add(sig);
+  seenSignatures.set(sig, (ts + MAX_CLOCK_SKEW_SECS) * 1000);
   next();
 }
 
