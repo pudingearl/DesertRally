@@ -77,6 +77,7 @@ const client = new MongoClient(MONGO_URI, {
 let collection;
 let logsCollection;
 let countsCollection;
+let leaderboardCollections; // güncel + eski sürümlerden kalan skor koleksiyonları
 
 async function initDatabase() {
   await client.connect();
@@ -85,6 +86,8 @@ async function initDatabase() {
   collection      = db.collection("Leaderboard");
   logsCollection  = db.collection("RequestLogs");
   countsCollection = db.collection("RequestCounts");
+  leaderboardCollections = ["Leaderboard", "Leaderboard OLD", "Leaderboard Old 2"]
+    .map((name) => db.collection(name));
 
   // Yeni level mimarisine uygun indexleme
   await collection.createIndex({ playerID: 1, carID: 1, levelID: 1 }, { unique: true });
@@ -195,10 +198,11 @@ function logRequest(req, res, next) {
   const startTime = Date.now();
 
   res.on("finish", () => {
-    const endpoint    = `${req.method} ${req.route?.path || req.path}`;
+    // Tanınmayan adresler tek ad altında sayılır; adresin içindeki playerID saklanmaz
+    const endpoint    = `${req.method} ${req.route?.path || "(unmatched)"}`;
     const durationMs  = Date.now() - startTime;
     const rawPlayerID = req.body?.playerID || req.params?.playerID || null;
-    const playerID    = rawPlayerID
+    const playerID    = rawPlayerID && !res.locals.omitPlayerID
       ? String(rawPlayerID).slice(0, 64).replace(/[^\w\-]/g, "")
       : null;
 
@@ -206,15 +210,12 @@ function logRequest(req, res, next) {
       .insertOne({
         type:       "request",
         method:     req.method,
-        path:       req.path,
         endpoint,
         statusCode: res.statusCode,
         playerID,
-        ip:         req.ip,
         durationMs,
-        userAgent:  req.headers["user-agent"] || null,
+        client:     /^UnityPlayer\//.test(req.headers["user-agent"] || "") ? "unity-app" : "other",
         origin:     req.headers["origin"]     || null,
-        referer:    req.headers["referer"]    || null,
         ...(res.locals.rejectReason && { rejectReason: res.locals.rejectReason }),
         createdAt:  new Date(),
       })
@@ -293,12 +294,8 @@ function verifySignature(req, res, next) {
   const isOldValid = sig === expectedOld;
 
   if (!isNewValid && !isOldValid) {
-    console.log("[signature] mismatch:", { messageNew, messageOld, received: sig });
     return rejectUnauthorized(res, "signature_mismatch");
   }
-
-  // Başarılı logu (Hangi yöntemin çalıştığını görmek için)
-  console.log(`[signature] verified with ${isNewValid ? "NEW (INT)" : "OLD (FLOAT)"} method for player: ${playerID}`);
 
   seenSignatures.set(sig, (ts + MAX_CLOCK_SKEW_SECS) * 1000);
   next();
@@ -410,12 +407,11 @@ app.post("/api/ad-verify", (req, res) => {
   const savedData     = activeAdTokens.get(cleanPlayerID);
 
   if (!savedData || savedData.token !== adToken || Date.now() > savedData.expiresAt) {
-    console.warn("[ad-verify] invalid token:", cleanPlayerID);
+    console.warn("[ad-verify] invalid token");
     return res.status(403).json({ ok: false, error: "Invalid or expired ad token", action: "BOZ" });
   }
 
   activeAdTokens.delete(cleanPlayerID);
-  console.log("[ad-verify] token verified:", cleanPlayerID);
   return res.json({ ok: true });
 });
 
@@ -482,8 +478,11 @@ app.get("/api/stats/:playerID/:carID/:levelID", async (req, res) => {
     const overallPersonalBest = overallPersonalBestArray[0] || null;
 
     if (carPersonalBest)    delete carPersonalBest._id;
-    if (globalBestThisCar)  delete globalBestThisCar._id;
-    if (globalBestOverall)  delete globalBestOverall._id;
+    // Rekor başka bir oyuncuya ait olabilir: ID'si ve tarihleri herkese gönderilmez
+    for (const best of [globalBestThisCar, globalBestOverall]) {
+      if (!best) continue;
+      for (const key of ["_id", "playerID", "createdAt", "lastUpdate", "flagged"]) delete best[key];
+    }
     if (overallPersonalBest) delete overallPersonalBest._id;
 
     const carPersonalBestRank     = carPersonalBest && !carPersonalBest.flagged
@@ -511,12 +510,57 @@ app.get("/api/stats/:playerID/:carID/:levelID", async (req, res) => {
   }
 });
 
-// GET /admin/stats
-app.get("/admin/stats", async (req, res) => {
+function requireAdmin(req, res, next) {
   if (req.headers["x-admin-key"] !== ADMIN_KEY) {
     return res.status(403).json({ error: "Forbidden" });
   }
+  next();
+}
 
+// GET /admin/players?name=... : veri talebi gönderen oyuncunun kayıtlarını bulur
+app.get("/admin/players", requireAdmin, async (req, res) => {
+  const name = req.query.name;
+  if (typeof name !== "string" || !name) return res.status(400).json({ error: "Missing name" });
+
+  try {
+    const results = await Promise.all(
+      leaderboardCollections.map((c) =>
+        c.find({ playerName: name }).limit(100).project({ _id: 0 }).toArray()
+      )
+    );
+    return res.json(results.flat());
+  } catch (err) {
+    console.error("[admin/players] error:", err);
+    return res.status(500).json({ error: "Server error" });
+  }
+});
+
+// DELETE /admin/players/:playerID : oyuncunun sunucudaki tüm verisini kalıcı olarak siler
+app.delete("/admin/players/:playerID", requireAdmin, async (req, res) => {
+  const { playerID } = req.params;
+  if (!/^[\w-]{8,64}$/.test(playerID)) return res.status(400).json({ error: "Invalid playerID" });
+
+  try {
+    let scores = 0;
+    for (const c of leaderboardCollections) {
+      scores += (await c.deleteMany({ playerID })).deletedCount;
+    }
+    const logs     = (await logsCollection.deleteMany({ playerID })).deletedCount;
+    const counters = (await countsCollection.deleteMany({ endpoint: { $regex: `/${playerID}(/|$)` } })).deletedCount;
+
+    activeAdTokens.delete(playerID);
+    cachedLeaderboards.clear();
+    // Bu silme isteğinin kaydına ID yazılmasın
+    res.locals.omitPlayerID = true;
+    return res.json({ ok: true, deleted: { scores, logs, counters } });
+  } catch (err) {
+    console.error("[admin/players] delete error:", err);
+    return res.status(500).json({ error: "Server error" });
+  }
+});
+
+// GET /admin/stats
+app.get("/admin/stats", requireAdmin, async (req, res) => {
   try {
     const rows = await countsCollection.find({}).sort({ total: -1 }).toArray();
     return res.json(rows);
