@@ -35,6 +35,12 @@ const CAR_PHYSICS = {
   2: { distanceCap: 50000, speedCap: 300, minRunSecs: 3 },
   3: { distanceCap: 50000, speedCap: 350, minRunSecs: 3 },
   4: { distanceCap: 50000, speedCap: 400, minRunSecs: 3 },
+  // 10 araçlık güncellemeyle gelen araçlar
+  5: { distanceCap: 50000, speedCap: 400, minRunSecs: 3 },
+  6: { distanceCap: 50000, speedCap: 400, minRunSecs: 3 },
+  7: { distanceCap: 50000, speedCap: 400, minRunSecs: 3 },
+  8: { distanceCap: 50000, speedCap: 400, minRunSecs: 3 },
+  9: { distanceCap: 50000, speedCap: 400, minRunSecs: 3 },
 };
 // Bu mesafenin altındaki koşular dürüstçe 3 saniyeden kısa sürebilir (hemen kaza)
 const MIN_DISTANCE_FOR_TIME_CHECK = 100;
