@@ -14,10 +14,10 @@ Contact: pudingearl@gmail.com
 
 **Data sent to our server when you submit a score or view the leaderboard**
 
-- **Display name:** your CrazyGames username, or a guest name such as Player#123456.
+- **Display name:** your CrazyGames username, or a guest name such as Guest #123456.
 - **Player ID:** a random identifier created by the game. It does not contain your name or email address, but it is stored together with your display name, so it is not anonymous.
 - **Gameplay data:** the vehicle and level you played, distance, top speed, average speed, and the dates your score was first saved and last improved.
-- **Technical data:** your IP address, browser type and version (user agent), the page the request came from, and the time, address and result of each request to our server.
+- **Technical data:** the time, type and result of each request to our server, the site or app it came from, and your player ID. Our server uses your IP address briefly in memory to limit excessive requests, but does not save it to our database.
 - **Anti-cheat data:** a record of scores that break our limits, and whether your scores are hidden from the leaderboard.
 
 **Data saved as your game progress**
@@ -38,13 +38,13 @@ Where the law requires a legal basis, we rely on our legitimate interest in runn
 
 ## 4. What other people can see
 
-The public leaderboard shows your display name, vehicle and distance. The data our server sends to display rankings and best scores also includes the player ID. For the best score on a level, it also includes speeds and score dates.
+The public leaderboard shows your display name, vehicle and distance. The data our server sends to display the leaderboard also includes the player ID. For the best score on a level, it includes speeds but not the player ID.
 
 ## 5. Who receives your data
 
 We do not sell or rent your data. We use these services to run the game:
 
-- **Render** hosts our server.
+- **Render** hosts our server. Like any hosting provider, it handles your IP address when your game connects to the server.
 - **MongoDB Atlas** stores the server data described in section 2.
 - **CrazyGames** hosts the game and provides sign-in, saved progress and ads. CrazyGames and its advertising partners handle data under the [CrazyGames Privacy Policy](https://www.crazygames.com/privacy-policy).
 
@@ -54,10 +54,10 @@ These services may process data outside your country, including outside Türkiye
 
 ## 6. How long we keep data
 
-- **Detailed request and anti-cheat records**, including IP addresses: about 3 days, then deleted automatically.
+- **Detailed request and anti-cheat records:** about 3 days, then deleted automatically. Records made before this update also contained IP addresses and browser information, and are deleted on the same schedule.
 - **Leaderboard records**, including those from earlier versions of the leaderboard, and whether scores are hidden: for as long as we operate the leaderboard, or until you ask us to delete them.
-- **Request counters:** these are totals for each server address. Some addresses contain a player ID. We keep them for as long as we operate the server, or until you ask us to delete the entries with your player ID.
-- **Server logs at our hosting provider**, which can contain a player ID and score values: for the limited period set by the provider.
+- **Request counters:** these are totals for each server address. They no longer record player IDs, but some older entries contain one. We keep the counters for as long as we operate the server, or until you ask us to delete the entries with your player ID.
+- **Server logs at our hosting provider**, such as error messages: for the limited period set by the provider. These may occasionally contain a player ID.
 - **Saved progress:** kept in your browser or by CrazyGames. You can remove guest progress by clearing your browser's site data.
 
 ## 7. Your rights and how to delete your data
