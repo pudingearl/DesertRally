@@ -37,10 +37,13 @@ const CAR_PHYSICS = {
 };
 const VALID_CAR_IDS = new Set(Object.keys(CAR_PHYSICS).map(Number));
 
+// Oyuncunun cihaz saati ile sunucu saati arasında izin verilen fark (iki yönde)
+const MAX_CLOCK_SKEW_SECS = 10 * 60;
+
 // ---- IN-MEMORY STATE ----
 
 const activeAdTokens = new Map();
-const seenSignatures = new Set();
+const seenSignatures = new Map(); // imza -> isteğin zaman penceresinden çıktığı an (ms)
 
 // Süresi dolmuş ad tokenlarını 10 dakikada bir temizle
 setInterval(() => {
@@ -50,8 +53,13 @@ setInterval(() => {
   }
 }, 10 * 60_000);
 
-// Replay saldırılarına karşı imza setini dakikada bir sıfırla
-setInterval(() => seenSignatures.clear(), 60_000);
+// Replay saldırılarına karşı: imza, zaman penceresi kapanana kadar hatırlanır
+setInterval(() => {
+  const now = Date.now();
+  for (const [sig, expiresAt] of seenSignatures) {
+    if (now > expiresAt) seenSignatures.delete(sig);
+  }
+}, 60_000);
 
 // ---- LEADERBOARD CACHE ----
 
@@ -69,6 +77,7 @@ const client = new MongoClient(MONGO_URI, {
 let collection;
 let logsCollection;
 let countsCollection;
+let leaderboardCollections; // güncel + eski sürümlerden kalan skor koleksiyonları
 
 async function initDatabase() {
   await client.connect();
@@ -77,6 +86,8 @@ async function initDatabase() {
   collection      = db.collection("Leaderboard");
   logsCollection  = db.collection("RequestLogs");
   countsCollection = db.collection("RequestCounts");
+  leaderboardCollections = ["Leaderboard", "Leaderboard OLD", "Leaderboard Old 2"]
+    .map((name) => db.collection(name));
 
   // Yeni level mimarisine uygun indexleme
   await collection.createIndex({ playerID: 1, carID: 1, levelID: 1 }, { unique: true });
@@ -187,10 +198,11 @@ function logRequest(req, res, next) {
   const startTime = Date.now();
 
   res.on("finish", () => {
-    const endpoint    = `${req.method} ${req.route?.path || req.path}`;
+    // Tanınmayan adresler tek ad altında sayılır; adresin içindeki playerID saklanmaz
+    const endpoint    = `${req.method} ${req.route?.path || "(unmatched)"}`;
     const durationMs  = Date.now() - startTime;
     const rawPlayerID = req.body?.playerID || req.params?.playerID || null;
-    const playerID    = rawPlayerID
+    const playerID    = rawPlayerID && !res.locals.omitPlayerID
       ? String(rawPlayerID).slice(0, 64).replace(/[^\w\-]/g, "")
       : null;
 
@@ -198,15 +210,13 @@ function logRequest(req, res, next) {
       .insertOne({
         type:       "request",
         method:     req.method,
-        path:       req.path,
         endpoint,
         statusCode: res.statusCode,
         playerID,
-        ip:         req.ip,
         durationMs,
-        userAgent:  req.headers["user-agent"] || null,
+        client:     /^UnityPlayer\//.test(req.headers["user-agent"] || "") ? "unity-app" : "other",
         origin:     req.headers["origin"]     || null,
-        referer:    req.headers["referer"]    || null,
+        ...(res.locals.rejectReason && { rejectReason: res.locals.rejectReason }),
         createdAt:  new Date(),
       })
       .catch(() => {});
@@ -231,19 +241,33 @@ app.use(logRequest);
 
 // ---- SIGNATURE MIDDLEWARE ----
 
+// Unity istemcisindeki Mathf.RoundToInt(value * 10000f) ile birebir aynı sonucu verir:
+// çarpım float32 ile yapılır, tam .5 değerleri çift sayıya yuvarlanır.
+function toClientInt(value) {
+  const scaled  = Math.fround(Math.fround(value) * 10000);
+  const floor   = Math.floor(scaled);
+  const isHalf  = scaled - floor === 0.5;
+  return isHalf ? (floor % 2 === 0 ? floor : floor + 1) : Math.round(scaled);
+}
+
+function rejectUnauthorized(res, reason) {
+  res.locals.rejectReason = reason;
+  return res.status(401).json({ error: "Unauthorized" });
+}
+
 function verifySignature(req, res, next) {
   const ts  = parseInt(req.headers["x-timestamp"] || "0", 10);
   const sig = (req.headers["x-signature"] || "").toLowerCase().trim();
 
-  if (!ts || !sig) return res.status(401).json({ error: "Unauthorized" });
+  if (!ts || !sig) return rejectUnauthorized(res, "missing_headers");
 
   const nowSeconds = Date.now() / 1000;
-  if (nowSeconds - ts > 60 || ts - nowSeconds > 5) {
-    return res.status(401).json({ error: "Unauthorized" });
+  if (Math.abs(nowSeconds - ts) > MAX_CLOCK_SKEW_SECS) {
+    return rejectUnauthorized(res, "clock_skew");
   }
 
   if (seenSignatures.has(sig)) {
-    return res.status(401).json({ error: "Unauthorized" });
+    return rejectUnauthorized(res, "replay");
   }
 
   const { playerID, carID, levelID, distance, topSpeed, avgSpeed } = req.body;
@@ -257,8 +281,8 @@ function verifySignature(req, res, next) {
   const numAvgSpeed = Number(avgSpeed || 0);
   const cleanSecret = String(API_SECRET).trim();
 
-  // 1. Yeni Yöntem (Integer/Mikro Yöntemi)
-  const messageNew = `${playerID}-${carID}-${numLevelID}-${Math.round(numDistance * 10000)}-${Math.round(numTopSpeed * 10000)}-${Math.round(numAvgSpeed * 10000)}-${ts}`;
+  // 1. Yeni Yöntem (Integer/Mikro Yöntemi, istemciyle aynı float32 yuvarlaması)
+  const messageNew = `${playerID}-${carID}-${numLevelID}-${toClientInt(numDistance)}-${toClientInt(numTopSpeed)}-${toClientInt(numAvgSpeed)}-${ts}`;
   const expectedNew = crypto.createHmac("sha256", cleanSecret).update(messageNew).digest("hex");
 
   // 2. Eski Yöntem (Float/toFixed(4) Yöntemi)
@@ -270,14 +294,10 @@ function verifySignature(req, res, next) {
   const isOldValid = sig === expectedOld;
 
   if (!isNewValid && !isOldValid) {
-    console.log("[signature] mismatch:", { messageNew, messageOld, received: sig });
-    return res.status(401).json({ error: "Unauthorized" });
+    return rejectUnauthorized(res, "signature_mismatch");
   }
 
-  // Başarılı logu (Hangi yöntemin çalıştığını görmek için)
-  console.log(`[signature] verified with ${isNewValid ? "NEW (INT)" : "OLD (FLOAT)"} method for player: ${playerID}`);
-
-  seenSignatures.add(sig);
+  seenSignatures.set(sig, (ts + MAX_CLOCK_SKEW_SECS) * 1000);
   next();
 }
 
@@ -387,12 +407,11 @@ app.post("/api/ad-verify", (req, res) => {
   const savedData     = activeAdTokens.get(cleanPlayerID);
 
   if (!savedData || savedData.token !== adToken || Date.now() > savedData.expiresAt) {
-    console.warn("[ad-verify] invalid token:", cleanPlayerID);
+    console.warn("[ad-verify] invalid token");
     return res.status(403).json({ ok: false, error: "Invalid or expired ad token", action: "BOZ" });
   }
 
   activeAdTokens.delete(cleanPlayerID);
-  console.log("[ad-verify] token verified:", cleanPlayerID);
   return res.json({ ok: true });
 });
 
@@ -459,8 +478,11 @@ app.get("/api/stats/:playerID/:carID/:levelID", async (req, res) => {
     const overallPersonalBest = overallPersonalBestArray[0] || null;
 
     if (carPersonalBest)    delete carPersonalBest._id;
-    if (globalBestThisCar)  delete globalBestThisCar._id;
-    if (globalBestOverall)  delete globalBestOverall._id;
+    // Rekor başka bir oyuncuya ait olabilir: ID'si ve tarihleri herkese gönderilmez
+    for (const best of [globalBestThisCar, globalBestOverall]) {
+      if (!best) continue;
+      for (const key of ["_id", "playerID", "createdAt", "lastUpdate", "flagged"]) delete best[key];
+    }
     if (overallPersonalBest) delete overallPersonalBest._id;
 
     const carPersonalBestRank     = carPersonalBest && !carPersonalBest.flagged
@@ -488,12 +510,57 @@ app.get("/api/stats/:playerID/:carID/:levelID", async (req, res) => {
   }
 });
 
-// GET /admin/stats
-app.get("/admin/stats", async (req, res) => {
+function requireAdmin(req, res, next) {
   if (req.headers["x-admin-key"] !== ADMIN_KEY) {
     return res.status(403).json({ error: "Forbidden" });
   }
+  next();
+}
 
+// GET /admin/players?name=... : veri talebi gönderen oyuncunun kayıtlarını bulur
+app.get("/admin/players", requireAdmin, async (req, res) => {
+  const name = req.query.name;
+  if (typeof name !== "string" || !name) return res.status(400).json({ error: "Missing name" });
+
+  try {
+    const results = await Promise.all(
+      leaderboardCollections.map((c) =>
+        c.find({ playerName: name }).limit(100).project({ _id: 0 }).toArray()
+      )
+    );
+    return res.json(results.flat());
+  } catch (err) {
+    console.error("[admin/players] error:", err);
+    return res.status(500).json({ error: "Server error" });
+  }
+});
+
+// DELETE /admin/players/:playerID : oyuncunun sunucudaki tüm verisini kalıcı olarak siler
+app.delete("/admin/players/:playerID", requireAdmin, async (req, res) => {
+  const { playerID } = req.params;
+  if (!/^[\w-]{8,64}$/.test(playerID)) return res.status(400).json({ error: "Invalid playerID" });
+
+  try {
+    let scores = 0;
+    for (const c of leaderboardCollections) {
+      scores += (await c.deleteMany({ playerID })).deletedCount;
+    }
+    const logs     = (await logsCollection.deleteMany({ playerID })).deletedCount;
+    const counters = (await countsCollection.deleteMany({ endpoint: { $regex: `/${playerID}(/|$)` } })).deletedCount;
+
+    activeAdTokens.delete(playerID);
+    cachedLeaderboards.clear();
+    // Bu silme isteğinin kaydına ID yazılmasın
+    res.locals.omitPlayerID = true;
+    return res.json({ ok: true, deleted: { scores, logs, counters } });
+  } catch (err) {
+    console.error("[admin/players] delete error:", err);
+    return res.status(500).json({ error: "Server error" });
+  }
+});
+
+// GET /admin/stats
+app.get("/admin/stats", requireAdmin, async (req, res) => {
   try {
     const rows = await countsCollection.find({}).sort({ total: -1 }).toArray();
     return res.json(rows);
