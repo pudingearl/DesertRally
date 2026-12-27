@@ -1,41 +1,77 @@
-Privacy Policy for Desert Rally
+# Privacy Policy for Desert Rally
 
-Last Updated: June 20, 2026
+Last updated: December 27, 2026
 
-1. Introduction
-Welcome to Desert Rally ("we," "our," or "us"). This Privacy Policy explains how we collect, use, and protect your information when you play our game on the CrazyGames platform.
+This policy explains what data Desert Rally collects when you play it on CrazyGames, why we use it, and what choices you have.
 
-2. Information We Collect
-To provide essential game features, such as the global leaderboard and progression tracking, we collect the following data:
+## 1. Who we are
 
-Username / Display Name: We access your CrazyGames account username through the CrazyGames SDK. If you play as a guest, we automatically generate a generic guest tag (e.g., Player#123456).
+Desert Rally is made and operated by Legendary Games ("we", "us"), an independent personal game studio based in Türkiye. Legendary Games is not a registered company. We are responsible for the data described in this policy.
 
-Player ID: We generate a unique, anonymous identifier (UUID) stored locally on your device to track your returning sessions.
+Contact: pudingearl@gmail.com
 
-Gameplay Data: We collect your in-game performance metrics, including scores (distance traveled), top speeds, average speeds, selected vehicles, and levels.
+## 2. Data we collect
 
-3. How We Use Your Information
-We use the collected data strictly for the following purposes:
+**Data sent to our server when you submit a score or view the leaderboard**
 
-Leaderboards: To display your username, selected car, and high score on the public global leaderboard.
+- **Display name:** your CrazyGames username, or a guest name such as Player#123456.
+- **Player ID:** a random identifier created by the game. It does not contain your name or email address, but it is stored together with your display name, so it is not anonymous.
+- **Gameplay data:** the vehicle and level you played, distance, top speed, average speed, and the dates your score was first saved and last improved.
+- **Technical data:** your IP address, browser type and version (user agent), the page the request came from, and the time, address and result of each request to our server.
+- **Anti-cheat data:** a record of scores that break our limits, and whether your scores are hidden from the leaderboard.
 
-Game Progression: To save your high scores, unlocked vehicles, and stats.
+**Data saved as your game progress**
 
-Anti-Cheat System: To analyze gameplay physics (e.g., speed and distance anomalies) to detect and prevent cheating on the leaderboards.
+The game saves your player ID, display name, coins, unlocked vehicles and levels, upgrades, records, distance goals, tutorial progress, last run and settings. This is saved through the CrazyGames data service. If you are signed in to CrazyGames, it is linked to your CrazyGames account. If you play as a guest, it stays in your browser's storage. Apart from the data listed above as sent to our server, we do not copy this progress to our own server.
 
-4. Data Sharing and Third Parties
-We do not sell, rent, or share your personal data with third parties for marketing purposes. Your data is only shared with the following essential services:
+We do not ask for your real name, email address, phone number or precise location.
 
-CrazyGames: Our game is hosted on CrazyGames, and we utilize their SDK for user authentication and advertisements. Please refer to the CrazyGames Privacy Policy for how they handle your data.
+## 3. Why we use your data
 
-Backend & Database Hosting: Game scores and usernames are securely transmitted to and stored on our cloud database (MongoDB) solely to operate the leaderboard system.
+- **Leaderboard and statistics:** to save your best scores, show rankings and show your own results.
+- **Fair play and security:** to detect impossible scores, limit excessive requests, and find and fix technical problems.
+- **Improving the game:** to analyse scores, vehicles, levels and requests, so we can understand how players play, where they get stuck, and what to improve.
 
-5. Data Retention & Deletion
-We retain your leaderboard data (username and score) as long as it is necessary to maintain the game's competitive features. If you wish to have your data removed from our leaderboard database, please contact us at pudingearl@gmail.com.
+Where the law requires a legal basis, we rely on our legitimate interest in running, protecting and improving the game. We do not use this data to advertise to you.
 
-6. Children's Privacy
-Our game does not knowingly collect personal, identifiable information from children under the age of 13 without parental consent. If we learn that we have collected such information, we will delete it promptly.
+**Automatic anti-cheat decisions:** if several of your scores break our limits within a short time, the scores you have saved are automatically hidden from the leaderboard. This does not stop you from playing. If you think it is a mistake, email us and a person will review it.
 
-7. Contact Us
-If you have any questions or concerns about this Privacy Policy, you can reach us at:
-Email: pudingearl@gmail.com
+## 4. What other people can see
+
+The public leaderboard shows your display name, vehicle and distance. The data our server sends to display rankings and best scores also includes the player ID. For the best score on a level, it also includes speeds and score dates.
+
+## 5. Who receives your data
+
+We do not sell or rent your data. We use these services to run the game:
+
+- **Render** hosts our server.
+- **MongoDB Atlas** stores the server data described in section 2.
+- **CrazyGames** hosts the game and provides sign-in, saved progress and ads. CrazyGames and its advertising partners handle data under the [CrazyGames Privacy Policy](https://www.crazygames.com/privacy-policy).
+
+We may also disclose data if the law requires it.
+
+These services may process data outside your country, including outside Türkiye and the European Economic Area. Email us if you want details about where your data is processed and how it is protected.
+
+## 6. How long we keep data
+
+- **Detailed request and anti-cheat records**, including IP addresses: about 3 days, then deleted automatically.
+- **Leaderboard records**, including those from earlier versions of the leaderboard, and whether scores are hidden: for as long as we operate the leaderboard, or until you ask us to delete them.
+- **Request counters:** these are totals for each server address. Some addresses contain a player ID. We keep them for as long as we operate the server, or until you ask us to delete the entries with your player ID.
+- **Server logs at our hosting provider**, which can contain a player ID and score values: for the limited period set by the provider.
+- **Saved progress:** kept in your browser or by CrazyGames. You can remove guest progress by clearing your browser's site data.
+
+## 7. Your rights and how to delete your data
+
+Depending on where you live, including under the GDPR and Turkish data protection law (KVKK), you may have the right to access, correct, delete or receive a copy of your data, to restrict its use, and to object to its use.
+
+To make a request, email pudingearl@gmail.com with your display name and, if you can, the vehicle, level and approximate distance of one of your scores, so we can find the right records. We may ask for more information to confirm that the records are yours.
+
+You can also complain to your local data protection authority.
+
+## 8. Children
+
+Desert Rally on CrazyGames is intended for players aged 13 and over. We do not knowingly collect personal information from children under 13. If you believe a child under 13 has given us personal information, email us and we will delete it.
+
+## 9. Changes to this policy
+
+We will update this page and the date above when our practices change. If we start collecting new types of data, we will update this policy before we do so.
