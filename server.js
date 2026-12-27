@@ -28,13 +28,16 @@ const PORT             = parseInt(process.env.PORT || "3000", 10);
 
 // ---- CONSTANTS ----
 
+// distanceCap metre, speedCap km/h. En uzun gerçek kayıt 23,5 km (Aralık 2026).
 const CAR_PHYSICS = {
-  0: { distanceCap: 100000, speedCap: 300, minRunSecs: 3 },
-  1: { distanceCap: 100000, speedCap: 300, minRunSecs: 3 },
-  2: { distanceCap: 100000, speedCap: 300, minRunSecs: 3 },
-  3: { distanceCap: 100000, speedCap: 350, minRunSecs: 3 },
-  4: { distanceCap: 100000, speedCap: 400, minRunSecs: 3 },
+  0: { distanceCap: 50000, speedCap: 300, minRunSecs: 3 },
+  1: { distanceCap: 50000, speedCap: 300, minRunSecs: 3 },
+  2: { distanceCap: 50000, speedCap: 300, minRunSecs: 3 },
+  3: { distanceCap: 50000, speedCap: 350, minRunSecs: 3 },
+  4: { distanceCap: 50000, speedCap: 400, minRunSecs: 3 },
 };
+// Bu mesafenin altındaki koşular dürüstçe 3 saniyeden kısa sürebilir (hemen kaza)
+const MIN_DISTANCE_FOR_TIME_CHECK = 100;
 const VALID_CAR_IDS = new Set(Object.keys(CAR_PHYSICS).map(Number));
 
 // Oyuncunun cihaz saati ile sunucu saati arasında izin verilen fark (iki yönde)
@@ -134,8 +137,9 @@ function checkPhysicsViolations(distance, topSpeed, avgSpeed, carID) {
   if (topSpeed > limits.speedCap)    violations.push("Velocity threshold exceeded");
   if (avgSpeed > topSpeed)           violations.push("Average velocity anomaly detected");
 
-  if (avgSpeed > 0) {
-    const impliedTimeSecs = (distance / avgSpeed) * 3600;
+  if (distance > MIN_DISTANCE_FOR_TIME_CHECK) {
+    // distance metre, avgSpeed km/h; avgSpeed 0 ise bu mesafe gidilmiş olamaz
+    const impliedTimeSecs = avgSpeed > 0 ? (distance / 1000 / avgSpeed) * 3600 : 0;
     if (impliedTimeSecs < limits.minRunSecs) {
       violations.push("Temporal performance anomaly detected");
     }
