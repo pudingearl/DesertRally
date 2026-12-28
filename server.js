@@ -76,6 +76,13 @@ setInterval(() => {
 const cachedLeaderboards = new Map(); 
 const CACHE_TTL_MS    = 30_000;
 
+// İlk 100'ün altından örnek rakipler: levelID -> { promise, timestamp }
+const LEADERBOARD_ROWS  = 100;
+const cachedRivals      = new Map();
+const RIVALS_TTL_MS     = 5 * 60_000;
+const RIVAL_MIN_STEP_M  = 150;  // iki örnek arası en az bu kadar metre
+const RIVAL_STEP_GROWTH = 1.12; // uzun mesafelerde aralık %12 büyür
+
 // ---- DATABASE ----
 
 const client = new MongoClient(MONGO_URI, {
@@ -122,6 +129,63 @@ async function calcGlobalRank(distance, levelID) {
     distance: { $gt: distance },
   });
   return above + 1;
+}
+
+async function getTopScores(levelID) {
+  const cache = cachedLeaderboards.get(levelID);
+  if (cache && Date.now() - cache.timestamp < CACHE_TTL_MS) return cache.data;
+
+  const data = await collection
+    .find({ levelID, flagged: false })
+    .sort({ distance: -1 })
+    .limit(LEADERBOARD_ROWS)
+    .project({ _id: 0, playerID: 1, playerName: 1, carID: 1, distance: 1 })
+    .toArray();
+
+  cachedLeaderboards.set(levelID, { data, timestamp: Date.now() });
+  return data;
+}
+
+// İlk 100'ün altındaki kayıtları mesafe aralıklarına böler, her aralığın en kısa kaydını
+// gerçek dünya sırasıyla döndürür (uzundan kısaya). playerID bilerek gönderilmez.
+async function findRivalsBelow(topDistance, levelID) {
+  const boundaries = [0];
+  while (boundaries.at(-1) < topDistance) {
+    const last = boundaries.at(-1);
+    boundaries.push(Math.min(topDistance, Math.max(last + RIVAL_MIN_STEP_M, Math.round(last * RIVAL_STEP_GROWTH))));
+  }
+  if (boundaries.length < 2) return [];
+
+  const buckets = await collection.aggregate([
+    { $match: { levelID, flagged: false, distance: { $gte: 0, $lt: topDistance } } },
+    { $bucket: {
+      groupBy: "$distance",
+      boundaries,
+      output: {
+        count:  { $sum: 1 },
+        // $min belgeleri alan sırasıyla karşılaştırır: distance ilk alan olmalı
+        lowest: { $min: { distance: "$distance", playerName: "$playerName", carID: "$carID" } },
+      },
+    } },
+    { $sort: { _id: -1 } },
+  ]).toArray();
+
+  let rank = LEADERBOARD_ROWS;
+  return buckets.map(({ count, lowest }) => ({ ...lowest, rank: (rank += count) }));
+}
+
+function getRivals(topDistance, levelID) {
+  const cache = cachedRivals.get(levelID);
+  if (cache && Date.now() - cache.timestamp < RIVALS_TTL_MS) return cache.promise;
+
+  // Aynı anda gelen istekler tek sorguyu paylaşır; hata olursa liste ilk 100 ile gider
+  const promise = findRivalsBelow(topDistance, levelID).catch((err) => {
+    console.error("[rivals] error:", err);
+    cachedRivals.delete(levelID);
+    return [];
+  });
+  cachedRivals.set(levelID, { promise, timestamp: Date.now() });
+  return promise;
 }
 
 async function isPlayerRateLimited(playerID) {
@@ -430,29 +494,18 @@ app.get("/api/ad-config", (_req, res) => {
   return res.json({ rewardedAdUnit: REWARDED_AD_UNIT });
 });
 
-// GET /api/leaderboard/:levelID
+// GET /api/leaderboard/:levelID           : ilk 100
+// GET /api/leaderboard/:levelID?rivals=1  : ilk 100 + alt sıralardan "rank" alanlı örnek rakipler
 app.get("/api/leaderboard/:levelID", async (req, res) => {
   try {
     const numLevelID = Number(req.params.levelID);
     if (isNaN(numLevelID)) return res.status(400).json({ error: "Invalid level ID" });
 
-    const now = Date.now();
-    const cache = cachedLeaderboards.get(numLevelID);
+    const top = await getTopScores(numLevelID);
+    if (req.query.rivals !== "1" || top.length < LEADERBOARD_ROWS) return res.json(top);
 
-    if (cache && now - cache.timestamp < CACHE_TTL_MS) {
-      return res.json(cache.data);
-    }
-
-    const snapshot = await collection
-      .find({ levelID: numLevelID, flagged: false })
-      .sort({ distance: -1 })
-      .limit(100)
-      .project({ _id: 0, playerID: 1, playerName: 1, carID: 1, distance: 1 })
-      .toArray();
-
-    cachedLeaderboards.set(numLevelID, { data: snapshot, timestamp: now });
-
-    return res.json(snapshot);
+    const rivals = await getRivals(top.at(-1).distance, numLevelID);
+    return res.json([...top, ...rivals]);
   } catch (err) {
     console.error("[leaderboard] error:", err);
     return res.status(500).json({ error: "Server error" });
@@ -560,6 +613,7 @@ app.delete("/admin/players/:playerID", requireAdmin, async (req, res) => {
 
     activeAdTokens.delete(playerID);
     cachedLeaderboards.clear();
+    cachedRivals.clear();
     // Bu silme isteğinin kaydına ID yazılmasın
     res.locals.omitPlayerID = true;
     return res.json({ ok: true, deleted: { scores, logs, counters } });
